@@ -2,6 +2,7 @@
    Envoie la conversation à l'API (data-api), qui détient la clé du modèle et le prompt, et affiche la réponse en flux.
    Avec data-calendly (page consultation), la conclusion du modèle ouvre le Calendly de Malek, prérempli avec les réponses.
    Assistants transmission et dirigeant : l'API calcule (jamais le modèle) et ajoute le résultat au flux en [[CALCUL: {json}]], affiché en carte.
+   Page consultation : si l'API échoue (erreur réseau, statut d'erreur, réponse vide, délai dépassé), le Calendly de Malek s'ouvre directement.
    Mêmes règles que np-sim.js : IIFE, aucune variable globale, pas de $, tout est cherché dans le conteneur .np-chat. */
 (function () {
   'use strict'
@@ -12,6 +13,9 @@
   // Textes de l'indicateur quand la réponse tarde (le diagnostic prend 15 à 20 s)
   var ATTENTE = [[4000, 'L\'assistant relit vos réponses…'], [9000, 'L\'assistant prépare sa réponse…']]
   var PREUVE = '4,8/5 sur 102 avis Trustpilot · plus de 300 clients depuis 2020'
+  // Page consultation : au-delà de ce délai sans réponse complète, le calendrier s'ouvre (une réponse normale prend moins de 10 s)
+  var DELAI_REPLI = 20000
+  var TEXTE_REPLI = 'Les réponses automatiques ne sont pas disponibles pour le moment. Choisissez directement votre créneau avec Malek ci-dessous.'
   // Écran tactile : pas de focus automatique, sinon le clavier s'ouvre et cache la réponse
   var TACTILE = window.matchMedia && window.matchMedia('(pointer: coarse)').matches
 
@@ -125,6 +129,12 @@
     var piege = chat.querySelector('.np-chat__trap')
     var envoyer = chat.querySelector('.np-chat__send')
     var accueil = chat.querySelector('.np-chat__msg--bot')
+    // Page consultation (np-chat--consultation) : un échec de l'API ouvre le calendrier au lieu du message d'erreur.
+    // Les assistants donation et dirigeant, qui mènent aussi à Calendly, gardent leur message d'erreur.
+    var repliCalendly = !!calendly && chat.classList.contains('np-chat--consultation')
+    // Profils proposés à l'accueil : seule réponse dont la question est connue sans le modèle, reprise dans le calendrier en cas de repli
+    var profils = Array.prototype.map.call(log.querySelectorAll('.np-chat__choice'), function (b) { return b.textContent.trim() })
+    var profil = ''
 
     // L'accueil écrit dans l'embed ouvre l'historique envoyé au modèle
     var historique = [{ role: 'assistant', content: Array.prototype.map.call(accueil.querySelectorAll('p'), function (p) { return p.textContent }).join('\n\n') }]
@@ -369,7 +379,7 @@
       PARAMS_SUIVI.forEach(function (p) { if (ici.get(p)) url.searchParams.set(p, ici.get(p)) })
       var precedente = pagePrecedente()
       var valeurs = Object.assign({}, fiche, {
-        source: source + ' (parcours ' + route + ')' + (precedente ? ', page précédente : ' + precedente : ''),
+        source: source + (route === 'repli' ? ' (réponses automatiques indisponibles)' : ' (parcours ' + route + ')') + (precedente ? ', page précédente : ' + precedente : ''),
       })
       for (var cle in champsCalendly) if (valeurs[cle]) url.searchParams.set(champsCalendly[cle], valeurs[cle].slice(0, 250))
       return url.toString()
@@ -386,7 +396,7 @@
         var rappel = !questionnaire ? [] : Object.keys(libelles).filter(function (c) { return fiche[c] && !/^non\b/i.test(fiche[c]) })
         bloc.innerHTML = '<div class="np-chat__next-who"><span class="np-chat__avatar np-chat__avatar--small" aria-hidden="true"></span>' +
           '<div><p class="np-chat__next-title">Votre créneau avec Malek</p>' +
-          '<p class="np-chat__next-text">30 minutes offertes, sans engagement.' + (rappel.length ? '' : ' Vos réponses lui sont transmises pour préparer l\'échange.') + '</p></div></div>' +
+          '<p class="np-chat__next-text">30 minutes offertes, sans engagement.' + (rappel.length || route === 'repli' ? '' : ' Vos réponses lui sont transmises pour préparer l\'échange.') + '</p></div></div>' +
           (rappel.length ? '<div class="np-chat__recap"><p class="np-chat__recap-title">Transmis à Malek pour préparer l\'échange</p>' +
             rappel.map(function (c) { return '<p class="np-chat__recap-row"><span class="np-chat__recap-label">' + echapper(libelles[c]) + '</span><span>' + echapper(fiche[c]) + '</span></p>' }).join('') + '</div>' : '') +
           '<iframe class="np-chat__calendly" title="Choisir un créneau avec Malek Ziane"></iframe>' +
@@ -486,6 +496,15 @@
       ajouter('np-chat__msg np-chat__msg--error', '<p>' + echapper(message) + '</p>')
     }
 
+    // Page consultation, API en échec : une phrase, puis le calendrier, prérempli avec les paramètres de suivi (et le profil s'il a été cliqué).
+    // Calendrier déjà ouvert : il reste tel quel, avec la fiche de la conclusion. La saisie reste ouverte si l'API revient.
+    function repli(cause, message) {
+      suivi('consultation_repli', chat, { cause: cause })
+      bulleBot = ajouter('np-chat__msg np-chat__msg--bot', '<p>' + echapper(message || TEXTE_REPLI) + '</p>')
+      if (!chat.querySelector('.np-chat__booking')) ouvrirCalendly('repli', profil ? { profession: profil } : {}, true)
+      bloquer(false)
+    }
+
     function questionner(texte) {
       texte = texte.trim().slice(0, MAX_CARACTERES)
       if (!texte || enCours) return
@@ -495,6 +514,7 @@
       bulleBot = null
       ajouter('np-chat__msg np-chat__msg--user', echapper(texte))
       historique.push({ role: 'user', content: texte })
+      if (profils.indexOf(texte) >= 0) profil = texte
       // Chats qui mènent à Calendly : étape atteinte (nombre de messages du visiteur), pour suivre les abandons dans GA4. Aucun texte saisi.
       if (calendly) suivi('consultation_etape', chat, { etape: nbUtilisateur() })
       champ.value = ''
@@ -554,10 +574,22 @@
       }
       setTimeout(rendre, 24)
 
-      function echec(message) {
+      // Page consultation : délai maximal pour recevoir la réponse complète, puis la requête est abandonnée
+      var abandon = repliCalendly && window.AbortController ? new AbortController() : null
+      var delai = repliCalendly ? setTimeout(function () {
+        echec('', 'delai')
+        if (abandon) abandon.abort()
+      }, DELAI_REPLI) : null
+
+      // cause : reseau, delai, vide ou http_<statut>, transmise à GA4 en cas de repli. Un seul échec par message.
+      // message429 : texte de l'API quand elle refuse (limite de la conversation ou trop de messages), repris dans le repli
+      function echec(message, cause, message429) {
+        if (annule || fini) return
         annule = true
+        clearTimeout(delai)
         retirerIndicateur()
         historique.pop()
+        if (repliCalendly) return repli(cause, message429)
         erreur(message)
         bloquer(false)
       }
@@ -566,20 +598,24 @@
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ messages: historique, site: piege ? piege.value : '' }),
+        signal: abandon ? abandon.signal : undefined,
       }).then(function (rep) {
+        if (annule) return
         if (!rep.ok) {
           return rep.json().catch(function () { return {} }).then(function (d) {
-            if (rep.status === 429 && nbUtilisateur() >= MAX_MESSAGES) { annule = true; retirerIndicateur(); erreur(d.erreur); return fermer('Limite de la conversation atteinte') }
-            echec(d.erreur || 'Le service ne répond pas. Réessayez dans un instant.')
+            if (rep.status === 429 && nbUtilisateur() >= MAX_MESSAGES) { annule = true; clearTimeout(delai); retirerIndicateur(); erreur(d.erreur); return fermer('Limite de la conversation atteinte') }
+            echec(d.erreur || 'Le service ne répond pas. Réessayez dans un instant.', 'http_' + rep.status, rep.status === 429 && d.erreur)
           })
         }
         var lecteur = rep.body.getReader()
         var decodeur = new TextDecoder()
         function lire() {
           return lecteur.read().then(function (r) {
+            if (annule) return
             if (r.done) {
-              if (!decouper(brut).texte) return echec('Le service ne répond pas. Réessayez dans un instant.')
+              if (!decouper(brut).texte) return echec('Le service ne répond pas. Réessayez dans un instant.', 'vide')
               fini = true
+              clearTimeout(delai)
               return
             }
             brut += decodeur.decode(r.value, { stream: true })
@@ -588,7 +624,7 @@
         }
         return lire()
       }).catch(function () {
-        echec('La connexion a été interrompue. Réessayez dans un instant.')
+        echec('La connexion a été interrompue. Réessayez dans un instant.', 'reseau')
       })
     }
 

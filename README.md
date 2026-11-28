@@ -50,6 +50,8 @@ Pour l'assistant « audit patrimonial gratuit », deux lignes de plus dans le m�
 
 L'API n'accepte que les origines noun-partners.com et la préprod Webflow.
 
+Repli de la page consultation (conteneur `np-chat--consultation` avec `data-calendly`) : si l'API échoue (erreur réseau, statut hors 2xx, réponse vide, ou pas de réponse complète en 20 s), le chat affiche une phrase et ouvre directement le Calendly de Malek, avec les paramètres de suivi de l'URL, le profil cliqué à l'accueil (`a1`) et la source « réponses automatiques indisponibles » (`a8`). Il pousse alors `consultation_repli` (paramètre `cause` : `reseau`, `delai`, `vide` ou `http_<statut>`), puis `consultation_calendly` avec `route` = `repli`. Si le calendrier est déjà ouvert, il reste tel quel. Les assistants audit, donation et dirigeant gardent leur message d'erreur.
+
 ### Dans un article exporté par StickHub
 
 Dans l'éditeur StickHub du client Noun Partners, choisir le composant `Simulateur` et renseigner `nom` avec `droits-succession`. Le markdown contient `<Simulateur nom="droits-succession" />`. L'aperçu reste statique, avec les valeurs par défaut ; l'export remplace la balise par le HTML du dépôt, sans commentaires, dans un bloc `<div data-rt-embed-type="true">` du champ Rich Text `post-body` de la collection `analyses`. Un nom inconnu bloque l'export.
